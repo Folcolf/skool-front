@@ -1,4 +1,5 @@
-import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { useAuthStore } from '@/store/auth'
 
 // Admin
 import AdminHome from '@/views/admin/Home.vue'
@@ -25,26 +26,24 @@ const AdminSubjects = () =>
 const ViewerProfile = { template: '<div>Profil élève (à implémenter)</div>' }
 const ViewerClass = { template: '<div>Ma classe (à implémenter)</div>' }
 
+import HomePage from '@/views/HomePage.vue';
+
 const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    name: 'Home',
+    component: HomePage,
+  },
   {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/auth/Login.vue'),
-  },
-  {
-    path: '/',
-    redirect: '/viewer',
   },
   // Admin routes
   {
     path: '/admin',
     component: AdminHome,
     children: [
-      {
-        path: '',
-        name: 'AdminHome',
-        component: AdminHome,
-      },
       {
         path: 'grades',
         name: 'AdminGrades',
@@ -105,5 +104,15 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
 })
+
+router.beforeEach((to, from, next) => {
+  const auth = useAuthStore();
+  const isLoggedIn = !!auth.authHeader;
+  if ((to.path.startsWith('/admin') || to.path.startsWith('/viewer')) && !isLoggedIn) {
+    next('/login');
+  } else {
+    next();
+  }
+});
 
 export default router
