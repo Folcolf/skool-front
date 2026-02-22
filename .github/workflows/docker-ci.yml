@@ -1,0 +1,136 @@
+name: Build, Test, Dockerize & Push (Vue Front)
+
+permissions:
+  pull-requests: read
+  contents: read
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+jobs:
+  init:
+    runs-on: ubuntu-latest
+    outputs:
+      branch: ${{ steps.get_branch.outputs.branch }}
+      project: ${{ steps.get_project.outputs.project }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Get branch name
+        id: get_branch
+        run: echo "branch=${GITHUB_REF##*/}" >> $GITHUB_OUTPUT
+      - name: Get project name
+        id: get_project
+        run: echo "project=$(basename $GITHUB_REPOSITORY)" >> $GITHUB_OUTPUT
+
+  test:
+    needs: init
+    runs-on: ubuntu-latest
+    environment: Skool
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install
+      - name: Run unit tests
+        run: bun run verify
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install
+      - name: Build project
+        run: bun run build
+
+  docker:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [init, test, build]
+    runs-on: ubuntu-latest
+    environment: Skool
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/${{ needs.init.outputs.project }}:latest
+
+  release:
+    if: startsWith(needs.init.outputs.branch, 'release/') && github.event_name == 'workflow_dispatch'
+    needs: [init, test, build]
+    runs-on: ubuntu-latest
+    environment: Skool
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+      - name: Demander validation manuelle pour release
+        uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ github.TOKEN }}
+          approvers: ${{ github.actor }}
+          minimum-approvals: 1
+      - name: Get version from package.json
+        id: version
+        run: |
+          VERSION=$(jq -r .version package.json)
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+      - name: Taguer la release
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git tag v${{ steps.version.outputs.version }}
+          git push origin v${{ steps.version.outputs.version }}
+      - name: Build & push Docker image versionnée
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/${{ needs.init.outputs.project }}:${{ steps.version.outputs.version }}
+      - name: Bump patch version in package.json
+        id: bump
+        run: |
+          VERSION=${{ steps.version.outputs.version }}
+          NEXT_VERSION=$(echo $VERSION | awk -F. '{$NF = $NF + 1;} 1' OFS=.)
+          jq --arg v "$NEXT_VERSION" '.version=$v' package.json > package.json.tmp && mv package.json.tmp package.json
+          echo "next_version=$NEXT_VERSION" >> $GITHUB_OUTPUT
+      - name: Commit and push next dev version
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git commit -am "chore: prepare next development iteration ${{ steps.bump.outputs.next_version }}"
+          git push origin HEAD:${{ needs.init.outputs.branch }}

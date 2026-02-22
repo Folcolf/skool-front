@@ -19,10 +19,22 @@ export default defineConfigWithVueTs(
 
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
-  
+
   {
     ...pluginVitest.configs.recommended,
     files: ['src/**/__tests__/*'],
   },
   skipFormatting,
+  {
+    rules: {
+      'no-unused-vars': 'error',
+      eqeqeq: ['error', 'always'],
+      curly: 'error',
+      quotes: ['error', 'single', { avoidEscape: true }],
+      semi: ['off', 'always'],
+      'no-console': 'warn',
+      'vue/no-mutating-props': 'error',
+      'vue/require-default-prop': 'error',
+    },
+  },
 )
